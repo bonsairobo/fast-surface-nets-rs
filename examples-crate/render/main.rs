@@ -7,22 +7,28 @@ use bevy::{
     prelude::*,
     render::{
         mesh::{Indices, VertexAttributeValues},
+        render_asset::RenderAssetUsages,
         render_resource::{PrimitiveTopology, WgpuFeatures},
         settings::WgpuSettings,
+        RenderPlugin,
     },
 };
 use obj_exporter::{export_to_file, Geometry, ObjSet, Object, Primitive, Shape, Vertex};
 
 fn main() {
     App::new()
-        .insert_resource(WgpuSettings {
-            features: WgpuFeatures::POLYGON_MODE_LINE,
-            ..Default::default()
-        })
-        .insert_resource(Msaa { samples: 4 })
-        .add_plugins(DefaultPlugins)
-        .add_plugin(WireframePlugin)
-        .add_startup_system(setup)
+        .add_plugins((
+            DefaultPlugins.set(RenderPlugin {
+                render_creation: WgpuSettings {
+                    features: WgpuFeatures::POLYGON_MODE_LINE,
+                    ..default()
+                }
+                .into(),
+                ..default()
+            }),
+            WireframePlugin,
+        ))
+        .add_systems(Startup, setup)
         .run();
 }
 
@@ -34,20 +40,21 @@ fn setup(
 ) {
     wireframe_config.global = true;
 
-    commands.spawn_bundle(PointLightBundle {
-        transform: Transform::from_translation(Vec3::new(25.0, 25.0, 25.0)),
-        point_light: PointLight {
+    commands.spawn((
+        PointLight {
             range: 200.0,
             intensity: 8000.0,
             ..Default::default()
         },
-        ..Default::default()
-    });
-    commands.spawn_bundle(PerspectiveCameraBundle {
-        transform: Transform::from_translation(Vec3::new(50.0, 15.0, 50.0))
+        Transform::from_translation(Vec3::new(25.0, 25.0, 25.0)),
+    ));
+
+    commands.spawn((
+        Camera3d::default(),
+        Msaa::Sample4,
+        Transform::from_translation(Vec3::new(50.0, 15.0, 50.0))
             .looking_at(Vec3::new(0.0, 0.0, 0.0), Vec3::Y),
-        ..Default::default()
-    });
+    ));
 
     let (sphere_buffer, sphere_mesh) = sdf_to_mesh(&mut meshes, |p| sphere(0.9, p));
     let (cube_buffer, cube_mesh) = sdf_to_mesh(&mut meshes, |p| cube(Vec3A::splat(0.5), p));
@@ -94,7 +101,10 @@ fn sdf_to_mesh(
 
     let num_vertices = buffer.positions.len();
 
-    let mut render_mesh = Mesh::new(PrimitiveTopology::TriangleList);
+    let mut render_mesh = Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    );
     render_mesh.insert_attribute(
         Mesh::ATTRIBUTE_POSITION,
         VertexAttributeValues::Float32x3(buffer.positions.clone()),
@@ -107,7 +117,7 @@ fn sdf_to_mesh(
         Mesh::ATTRIBUTE_UV_0,
         VertexAttributeValues::Float32x2(vec![[0.0; 2]; num_vertices]),
     );
-    render_mesh.set_indices(Some(Indices::U32(buffer.indices.clone())));
+    render_mesh.insert_indices(Indices::U32(buffer.indices.clone()));
 
     (buffer, meshes.add(render_mesh))
 }
@@ -118,15 +128,14 @@ fn spawn_pbr(
     mesh: Handle<Mesh>,
     transform: Transform,
 ) {
-    let mut material = StandardMaterial::from(Color::rgb(0.0, 0.0, 0.0));
+    let mut material = StandardMaterial::from(Color::srgb(0.0, 0.0, 0.0));
     material.perceptual_roughness = 0.9;
 
-    commands.spawn_bundle(PbrBundle {
-        mesh,
-        material: materials.add(material),
+    commands.spawn((
+        Mesh3d(mesh),
+        MeshMaterial3d(materials.add(material)),
         transform,
-        ..Default::default()
-    });
+    ));
 }
 
 fn write_mesh_to_obj_file(name: String, buffer: &SurfaceNetsBuffer) {
